@@ -1,0 +1,75 @@
+version: '3.8'
+
+services:
+  # 1. Database - Stores analyzed logs
+  db:
+    image: postgres:15-alpine
+    container_name: sentinel-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: logs_db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d logs_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - sentinel-network
+
+  # 2. Redis - The message queue buffer
+  redis:
+    image: redis:alpine
+    container_name: sentinel-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+    networks:
+      - sentinel-network
+
+  # 3. Ingest Service - API to receive logs
+  ingest-service:
+    build: ./ingest-service
+    container_name: sentinel-ingest
+    ports:
+      - "8001:8000"
+    environment:
+      REDIS_HOST: redis
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - sentinel-network
+
+  # 4. Worker Service - The AI Analysis engine
+  worker-service:
+    build: ./worker-service
+    container_name: sentinel-worker
+    environment:
+      REDIS_HOST: redis
+      DATABASE_URL: postgresql://admin:password123@db:5432/logs_db
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - sentinel-network
+
+  # 5. API Service - Query analyzed results
+  api-service:
+    build: ./api-service
+    container_name: sentinel-api
+    ports:
+      - "8002:8000"
+    environment:
+      DATABASE_URL: postgresql://admin:password123@db:5432/logs_db
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - sentinel-network
+
+networks:
+  sentinel-network:
+    driver: bridge
